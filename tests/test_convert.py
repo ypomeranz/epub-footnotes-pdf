@@ -1,5 +1,6 @@
 """Each test builds a tiny EPUB, converts it, and reads the PDF back."""
 import json
+import os
 import shutil
 import threading
 import urllib.error
@@ -11,7 +12,7 @@ import pytest
 
 from epub_footnotes.app import make_server
 from epub_footnotes.book import EpubError
-from epub_footnotes.convert import Options, convert
+from epub_footnotes.convert import Options, convert, find_lualatex
 
 needs_latex = pytest.mark.skipif(not shutil.which("lualatex"), reason="LaTeX is not installed")
 FILLER = "<p>" + "Plain words fill the page so that it runs on. " * 60 + "</p>"
@@ -259,3 +260,26 @@ def test_app(tmp_path):
             urllib.request.urlopen(address.rsplit("/", 2)[0] + "/wrong/")
     finally:
         server.shutdown()
+
+
+@needs_latex
+def test_finds_miktex_on_a_mac(tmp_path, monkeypatch):
+    """MiKTeX puts its programs in ~/bin, which isn't on PATH."""
+    real = shutil.which("lualatex")
+    (tmp_path / "bin").mkdir()
+    program = tmp_path / "bin" / "lualatex"
+    program.write_text(f"""#!/bin/sh
+[ "$1" = --version ] && echo "This is LuaHBTeX, Version 1.18.0 (MiKTeX 24.1)" && exit
+echo "$@" >> "{tmp_path}/calls"
+PATH="{os.environ['PATH']}" HOME="{os.environ['HOME']}"
+export PATH HOME
+for arg; do shift; [ "$arg" = --enable-installer ] || set -- "$@" "$arg"; done
+exec "{real}" "$@"
+""")
+    program.chmod(0o755)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PATH", "/nowhere")
+    assert find_lualatex() == str(program)
+    result = convert(make_epub(tmp_path / "a.epub", STYLES["calibre"]), tmp_path / "a.pdf")
+    assert result.notes == 2
+    assert "--enable-installer" in (tmp_path / "calls").read_text()

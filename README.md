@@ -9,8 +9,10 @@ You need two things:
 1. **Python 3.10 or newer.**
 2. **LaTeX**, which lays out the pages:
    - Windows: [MiKTeX](https://miktex.org/download)
-   - Mac: [MacTeX](https://tug.org/mactex/)
+   - Mac: [MacTeX](https://tug.org/mactex/) or [MiKTeX](https://miktex.org/download)
    - Linux (Debian or Ubuntu): `sudo apt install texlive-luatex texlive-latex-recommended texlive-plain-generic texlive-lang-european`
+
+With MiKTeX, open MiKTeX Console once to finish its setup. The first conversion downloads the LaTeX packages it needs, so it can take several minutes.
 
 Then install the app:
 

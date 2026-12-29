@@ -10,8 +10,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from .book import EpubError
-from .convert import (DEFAULT_FONT, HERE, MARGINS, NO_LATEX, NUMBERING, PAGE_SIZES, SPACING,
-                      Options, convert, find_lualatex)
+from .convert import (DEFAULT_FONT, HERE, MARGINS, NUMBERING, PAGE_SIZES, SPACING,
+                      Options, convert, latex_problem)
 
 MAX_SIZE = 1 << 30
 
@@ -54,7 +54,7 @@ class Handler(BaseHTTPRequestHandler):
             settings = {
                 "page": choices(PAGE_SIZES), "margins": choices(MARGINS),
                 "spacing": choices(SPACING), "numbering": choices(NUMBERING),
-                "font": DEFAULT_FONT, "problem": None if find_lualatex() else NO_LATEX,
+                "font": DEFAULT_FONT, "problem": latex_problem(),
             }
             page = (HERE / "app.html").read_text(encoding="utf-8")
             page = page.replace("/*SETTINGS*/", json.dumps(settings).replace("<", "\\u003c"))

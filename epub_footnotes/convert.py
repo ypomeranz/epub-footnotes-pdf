@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass, replace
+from functools import lru_cache
 from pathlib import Path
 
 import typst  # only used to turn the book's images into PDFs that LaTeX can place
@@ -98,7 +99,8 @@ class Images:
 
 def find_lualatex():
     """Look on PATH, and where Mac and Windows installers put it."""
-    places = ["/Library/TeX/texbin", "/opt/homebrew/bin", "/usr/local/bin"]
+    # MiKTeX for Mac uses ~/bin, which is usually not on PATH.
+    places = ["/Library/TeX/texbin", os.path.expanduser("~/bin"), "/opt/homebrew/bin", "/usr/local/bin"]
     for variable, rest in (("LOCALAPPDATA", r"Programs\MiKTeX\miktex\bin\x64"),
                            ("PROGRAMFILES", r"MiKTeX\miktex\bin\x64")):
         if os.environ.get(variable):
@@ -113,6 +115,17 @@ COMMON_FONTS = [
     "/System/Library/Fonts/Supplemental/Arial Unicode.ttf", "/Library/Fonts/Arial Unicode.ttf",
     *(rf"C:\Windows\Fonts\{name}" for name in (
         "arial.ttf", "seguisym.ttf", "msyh.ttc", "msgothic.ttc", "malgun.ttf", "Nirmala.ttc"))]
+
+
+def latex_problem():
+    """What to tell someone whose LaTeX can't be found, or None if it can."""
+    if find_lualatex():
+        return None
+    if any(os.path.exists(os.path.expanduser(folder + "/Applications/MiKTeX Console.app"))
+           for folder in ("", "~")):
+        return ("MiKTeX is on this Mac, but its setup is not finished. Open MiKTeX Console from "
+                "your Applications folder, choose the private setup, then try again.")
+    return NO_LATEX
 
 
 def fonts_for(characters):
@@ -235,8 +248,17 @@ def misplaced_notes(writer, marks, texts):
     return [i for i in range(len(writer.written)) if i not in marks or texts.get(i) != marks[i]]
 
 
+@lru_cache
+def is_miktex(program):
+    done = subprocess.run([program, "--version"], stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    return b"miktex" in done.stdout.lower()
+
+
 def run_latex(program, folder, draft):
     command = [program, "--interaction=nonstopmode", "--halt-on-error", "--no-shell-escape"]
+    if is_miktex(program):
+        command.append("--enable-installer")  # download missing packages without asking
     if draft:
         command.append("--draftmode")
     flags = {"creationflags": 0x08000000} if os.name == "nt" else {}  # no console window
@@ -298,7 +320,7 @@ def convert(source, target, options=None):
     options = options or Options()
     program = find_lualatex()
     if not program:
-        raise EpubError(NO_LATEX)
+        raise EpubError(latex_problem())
     sys.setrecursionlimit(max(sys.getrecursionlimit(), 5000))
     book = Book(source)
     warnings = []
