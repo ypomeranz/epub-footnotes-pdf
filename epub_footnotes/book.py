@@ -19,7 +19,7 @@ FONT_OBFUSCATION = {
 CSS_PROPERTIES = {
     "font-style", "font-weight", "font-variant", "font-variant-caps", "font-size",
     "text-align", "text-transform", "text-decoration", "text-decoration-line",
-    "vertical-align", "display", "list-style-type", "list-style", "direction",
+    "vertical-align", "display", "list-style-type", "list-style", "direction", "left",
 }
 
 
@@ -64,6 +64,7 @@ def decode(data):
 def parse_html(data):
     """Parse a content document. Tags end up without namespaces."""
     text = re.sub(r"&([A-Za-z][A-Za-z0-9]*);", _entity, decode(data))
+    text = re.sub(r"&(?!(?:amp|lt|gt|quot|apos|#\d+|#[xX][0-9a-fA-F]+);)", "&amp;", text)
     text = re.sub(r"^\s*<\?xml[^>]*\?>", "", text)
     root = None
     try:

@@ -38,4 +38,4 @@ def main(argv=None):
         sys.exit(f"Error: {err}")
     for warning in result.warnings:
         print(f"Note: {warning}")
-    print(f"Saved {target} with {result.notes} footnotes.")
+    print(f"Saved {target}: {result.pages} pages, {result.notes} notes.")

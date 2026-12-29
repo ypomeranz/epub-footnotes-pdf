@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EPUB to PDF</title>
+<style>
+  :root { color-scheme: light dark; --line: light-dark(#c9ccd1, #4a4e55); --quiet: light-dark(#5b616b, #a5abb5);
+          --accent: light-dark(#1f5fa8, #7db4f0); --on-accent: light-dark(#fff, #10202f);
+          --bad: light-dark(#a3271c, #ff9d92); }
+  * { box-sizing: border-box; }
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 0 auto; padding: 32px 20px; max-width: 560px; }
+  body.done { max-width: 1280px; display: grid; grid-template-columns: 400px 1fr; gap: 32px; }
+  h1 { font-size: 24px; margin: 0; }
+  p { margin: 4px 0 20px; color: var(--quiet); }
+  .drop { display: block; border: 2px dashed var(--line); border-radius: 10px; padding: 28px 16px;
+          text-align: center; cursor: pointer; overflow-wrap: anywhere; }
+  .drop:hover, .drop.over, .drop:focus-within { border-color: var(--accent); }
+  .drop input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  .options { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 20px 0; }
+  .options label { font-size: 14px; color: var(--quiet); }
+  .options .wide { grid-column: 1 / -1; }
+  select, input[type=number], input[type=text] { display: block; width: 100%; font: inherit; padding: 7px 8px;
+          margin-top: 3px; border: 1px solid var(--line); border-radius: 6px; background: Field; color: FieldText; }
+  .options .check { color: inherit; font-size: 16px; }
+  button, .button { font: inherit; font-weight: 600; display: block; width: 100%; padding: 11px; border: 0;
+          border-radius: 8px; background: var(--accent); color: var(--on-accent); text-align: center;
+          text-decoration: none; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  #status { margin-top: 16px; white-space: pre-line; overflow-wrap: anywhere; }
+  #status.bad { color: var(--bad); }
+  #download { margin-top: 12px; }
+  iframe { width: 100%; height: calc(100vh - 64px); min-height: 400px; border: 1px solid var(--line); border-radius: 8px; }
+  [hidden] { display: none !important; }
+  @media (max-width: 860px) { body.done { display: block; max-width: 560px; } iframe { margin-top: 20px; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>EPUB to PDF</h1>
+  <p>Linked footnotes and endnotes go to the bottom of the page that cites them.</p>
+  <form id="form">
+    <label class="drop" id="drop"><input type="file" id="file" accept=".epub,application/epub+zip">
+      <span id="name">Choose an EPUB, or drop it here</span></label>
+    <div class="options">
+      <label>Page size <select name="page"></select></label>
+      <label>Margins <select name="margins"></select></label>
+      <label>Text size (points) <input type="number" name="size" value="11" min="6" max="30" step="0.5" required></label>
+      <label>Line spacing <select name="spacing"></select></label>
+      <label class="wide">Font (any font installed on this computer) <input type="text" name="font"></label>
+      <label class="wide">Note numbers <select name="numbering"></select></label>
+      <label class="check"><input type="checkbox" name="justify" checked> Justify text</label>
+      <label class="check"><input type="checkbox" name="contents" checked> Contents page</label>
+    </div>
+    <button id="go" disabled>Convert</button>
+  </form>
+  <div id="status" role="status"></div>
+  <a id="download" class="button" hidden>Save the PDF</a>
+</main>
+<iframe id="preview" title="PDF preview" hidden></iframe>
+<script>
+const settings = /*SETTINGS*/;
+const $ = id => document.getElementById(id), form = $("form");
+let book = null;
+
+for (const name of ["page", "margins", "spacing", "numbering"])
+  for (const [value, text] of settings[name])
+    form.elements[name].add(new Option(text, value));
+form.elements.margins.value = form.elements.spacing.value = "normal";
+form.elements.font.value = settings.font;
+if (settings.problem) say(settings.problem, true);
+
+function say(text, bad) { $("status").textContent = text; $("status").className = bad ? "bad" : ""; }
+
+function choose(file) {
+  if (!file) return;
+  book = file;
+  $("name").textContent = file.name;
+  $("go").disabled = false;
+  if (!settings.problem) say("");
+}
+$("file").onchange = e => choose(e.target.files[0]);
+addEventListener("dragover", e => { e.preventDefault(); $("drop").classList.add("over"); });
+addEventListener("dragleave", () => $("drop").classList.remove("over"));
+addEventListener("drop", e => { e.preventDefault(); $("drop").classList.remove("over"); choose(e.dataTransfer.files[0]); });
+
+form.onsubmit = async e => {
+  e.preventDefault();
+  const query = new URLSearchParams();
+  for (const name of ["page", "margins", "size", "spacing", "font", "numbering"])
+    query.set(name, form.elements[name].value);
+  for (const name of ["justify", "contents"])
+    query.set(name, form.elements[name].checked ? "yes" : "no");
+  $("go").disabled = true;
+  $("download").hidden = true;
+  const start = Date.now();
+  const tick = () => say(`Converting… ${Math.round((Date.now() - start) / 1000)} s. Most books take under a minute.`);
+  tick();
+  const timer = setInterval(tick, 1000);
+  try {
+    const answer = await (await fetch("convert?" + query, { method: "POST", body: book })).json();
+    clearInterval(timer);
+    if (answer.error) { say(answer.error, true); return; }
+    const pdf = book.name.replace(/\.epub$/i, "") + ".pdf";
+    const url = `pdf/${answer.id}/${encodeURIComponent(pdf)}`;
+    const notes = answer.notes === 1 ? "1 note" : `${answer.notes.toLocaleString()} notes`;
+    say([`Done: ${answer.pages.toLocaleString()} pages, ${notes}.`, ...answer.warnings].join("\n"));
+    $("download").href = url; $("download").download = pdf; $("download").hidden = false;
+    $("preview").src = url; $("preview").hidden = false;
+    document.body.className = "done";
+  } catch (err) {
+    say("The app is not running any more. Start it again and reload this page.", true);
+  } finally { clearInterval(timer); $("go").disabled = false; }
+};
+</script>
+</body>
+</html>

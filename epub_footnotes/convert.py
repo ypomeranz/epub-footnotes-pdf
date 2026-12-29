@@ -1,24 +1,27 @@
 """Convert an EPUB file to a PDF file."""
+import os
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
-import typst
+import typst  # only used to turn the book's images into PDFs that LaTeX can place
 
 from .book import Book, EpubError
 from .notes import extract_notes
-from .writer import Writer, quote, symbols_only
+from .writer import LANGUAGES, Writer, escape, symbols_only
 
 PAGE_SIZES = {
-    "book": ("Book (6 × 9 in)", "152.4mm", "228.6mm"),
+    "book": ("Book (6 × 9 in)", "6in", "9in"),
     "a5": ("A5", "148mm", "210mm"),
     "a4": ("A4", "210mm", "297mm"),
-    "letter": ("US Letter", "215.9mm", "279.4mm"),
+    "letter": ("US Letter", "8.5in", "11in"),
 }
 MARGINS = {"narrow": ("Narrow", 0.08), "normal": ("Normal", 0.12), "wide": ("Wide", 0.17)}
-SPACING = {"tight": ("Tight", 0.55), "normal": ("Normal", 0.7), "loose": ("Loose", 0.95)}
+SPACING = {"tight": ("Tight", 1.15), "normal": ("Normal", 1.28), "loose": ("Loose", 1.5)}
 NUMBERING = {
     "original": "Same as in the book",
     "chapter": "Restart every chapter",
@@ -26,6 +29,12 @@ NUMBERING = {
     "book": "1, 2, 3… through the whole book",
 }
 DEFAULT_FONT = "Libertinus Serif"
+HERE = Path(__file__).parent
+NO_LATEX = (
+    "LaTeX was not found on this computer. Install it once, then try again:\n"
+    "  Windows: MiKTeX, from https://miktex.org/download\n"
+    "  Mac: MacTeX, from https://tug.org/mactex/\n"
+    "  Linux: the packages texlive-luatex and texlive-latex-recommended")
 
 
 @dataclass
@@ -51,176 +60,300 @@ class Options:
 @dataclass
 class Result:
     title: str
+    pages: int
     notes: int
+    misplaced: int  # notes that do not start on the page that cites them
     warnings: list
 
 
 class Images:
-    """Copies the book's images into the folder that Typst reads."""
-
-    SIGNATURES = ((b"\x89PNG", "png"), (b"\xff\xd8", "jpg"), (b"GIF8", "gif"))
+    """Saves the book's images as PDF files, which is a format LaTeX accepts."""
 
     def __init__(self, book, folder):
-        self.book, self.folder, self.known = book, folder, {}
+        self.book, self.folder = book, folder
+        self.known, self.saved, self.failed = {}, 0, 0
 
     def add(self, path):
         if path not in self.known:
-            self.known[path] = self._save(self.book.read(path) if path else None)
+            data = self.book.read(path) if path else None
+            self.known[path] = self.add_data(data) if data else None
         return self.known[path]
 
-    def add_svg(self, data):
-        return self._save(data)
-
-    def _save(self, data):
-        if not data:
+    def add_data(self, data):
+        kind = "svg" if b"<svg" in data[:4000] else "img"
+        original = self.folder / f"original.{kind}"
+        original.write_bytes(data)
+        page = ("#set page(width: auto, height: auto, margin: 0pt, fill: none)\n"
+                f'#image("{original.name}")')
+        try:
+            pdf = typst.compile(page.encode(), root=str(self.folder), pdf_tags=False)
+        except Exception:  # damaged, or in a format nobody supports
+            self.failed += 1
             return None
-        kind = next((k for sig, k in self.SIGNATURES if data.startswith(sig)), None)
-        if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-            kind = "webp"
-        elif kind is None and b"<svg" in data[:4000]:
-            kind = "svg"
-        if kind is None:
-            return None
-        name = f"image{len(list(self.folder.iterdir()))}.{kind}"
-        (self.folder / name).write_bytes(data)
+        self.saved += 1
+        name = f"image{self.saved}.pdf"
+        (self.folder / name).write_bytes(pdf)
         return name
 
 
-def font_names():
-    """Fonts that can be used: Typst's own first, then the system's."""
-    own = typst.Fonts(include_system_fonts=False).families()
-    system = [f for f in typst.Fonts().families() if f not in own and not f.startswith(".")]
-    return [f for f in own if "Math" not in f], system
+def find_lualatex():
+    """Look on PATH, and where Mac and Windows installers put it."""
+    places = ["/Library/TeX/texbin", "/opt/homebrew/bin", "/usr/local/bin"]
+    for variable, rest in (("LOCALAPPDATA", r"Programs\MiKTeX\miktex\bin\x64"),
+                           ("PROGRAMFILES", r"MiKTeX\miktex\bin\x64")):
+        if os.environ.get(variable):
+            places.append(os.path.join(os.environ[variable], rest))
+    return shutil.which("lualatex") or shutil.which("lualatex", path=os.pathsep.join(places))
 
 
-def preamble(book, options, broken_images):
+# Languages in scripts that the default font doesn't have.
+OTHER_SCRIPTS = {"arabic", "persian", "urdu", "japanese", "chinese", "korean", "hindi", "thai"}
+# Fonts that come with Windows and macOS and cover many scripts.
+COMMON_FONTS = [
+    "/System/Library/Fonts/Supplemental/Arial Unicode.ttf", "/Library/Fonts/Arial Unicode.ttf",
+    *(rf"C:\Windows\Fonts\{name}" for name in (
+        "arial.ttf", "seguisym.ttf", "msyh.ttc", "msgothic.ttc", "malgun.ttf", "Nirmala.ttc"))]
+
+
+def fonts_for(characters):
+    """Installed font files that together cover `characters`, best first."""
+    found = [path for path in COMMON_FONTS if os.path.exists(path)]
+    fc_list = shutil.which("fc-list")
+    if found or not fc_list:
+        return found
+    characters = sorted(characters)
+    covering = {}  # character -> {font file: is it a regular style}
+    for character in characters[:: len(characters) // 40 + 1]:
+        done = subprocess.run([fc_list, f":charset={ord(character):x}", "file", "style"],
+                              stdin=subprocess.DEVNULL, capture_output=True)
+        lines = done.stdout.decode("utf-8", "replace").splitlines()
+        covering[character] = {
+            path: "Regular" in style for path, _, style in (line.partition(":") for line in lines)
+            if path.lower().endswith((".ttf", ".otf", ".ttc"))}
+    left = {c for c in covering if covering[c]}
+    while left and len(found) < 5:
+        votes = {}
+        for c in left:
+            for path, regular in covering[c].items():
+                count, _ = votes.get(path, (0, 0))
+                votes[path] = (count + 1, regular)
+        best = max(sorted(votes), key=votes.get)
+        found.append(best)
+        left = {c for c in left if best not in covering[c]}
+    return found
+
+
+def fonts_source(font, extra, language):
+    if extra and language in OTHER_SCRIPTS:
+        # The book's own script needs its own font, not one glyph here and there.
+        return (f"\\babelfont{{rm}}[Path=./,RawFeature={{fallback=bookfallback}}]{{{extra[0]}}}\n"
+                + fonts_source(DEFAULT_FONT, (), None).split("\n", 1)[1])
+    own = ("Path=./,Extension=.otf,UprightFont=*-Regular,ItalicFont=*-Italic,"
+           "BoldFont=*-Bold,BoldItalicFont=*-BoldItalic")
+    if extra:
+        own += ",RawFeature={fallback=bookfallback}"
+    default = f"\\babelfont{{rm}}[{own}]{{LibertinusSerif}}\n"
+    mono = ("\\babelfont{tt}[Path=./,Extension=.otf,UprightFont=*-Regular,"
+            "RawFeature={fallback=bookfallback}]{LibertinusMono}\n")
+    if font == DEFAULT_FONT:
+        return default + mono
+    name = escape(font)
+    return (f"\\IfFontExistsTF{{{name}}}{{\\babelfont{{rm}}[RawFeature={{fallback=bookfallback}}]"
+            f"{{{name}}}}}{{\\typeout{{FONT NOT FOUND}}{default}}}\n{mono}")
+
+
+def document(book, options, writer, body, extra_fonts=(), arabic_font=None):
+    """Fill in template.tex."""
     _, width, height = PAGE_SIZES[options.page]
     edge = MARGINS[options.margins][1]
-    leading = SPACING[options.spacing][1]
-    lang = re.match(r"[a-z]{2,3}(?=-|_|$)", book.lang)
-    reset = "counter(footnote).update(0)" if options.numbering == "page" else "none"
-    return f"""
-#let broken = ({"".join(quote(n) + ", " for n in sorted(broken_images))})
-#set document(title: {quote(book.title)}, author: ({"".join(quote(a) + ", " for a in book.authors)}))
-#set page(width: {width}, height: {height},
-  margin: (x: {width} * {edge}, top: {height} * {edge * .85:.3f}, bottom: {height} * {edge * .95:.3f}),
-  header: {reset},
-  footer: context {{
-    let n = counter(page).get().first()
-    if n > 1 {{ align(center, text(size: 0.85em, [#n])) }}
-  }})
-#set text(font: {quote(options.font)}, size: {options.size}pt, lang: {quote(lang.group(0) if lang else "en")},
-  hyphenate: {"true" if options.justify else "auto"})
-#set par(justify: {str(options.justify).lower()}, leading: {leading}em, spacing: {leading}em, first-line-indent: 1.4em)
-#set block(spacing: {leading + .35:.2f}em)
-#set list(spacing: {leading}em, indent: 0.6em)
-#set enum(spacing: {leading}em, indent: 0.6em)
-#set footnote.entry(gap: 0.45em, indent: 0em)
-#show footnote.entry: set par(leading: {leading * .85:.2f}em, spacing: {leading * .85:.2f}em)
-#show raw: set text(size: 1em)
-#let title(level, side, body) = block(
-  width: 100%, sticky: true,
-  above: (2.2em, 2em, 1.8em, 1.5em, 1.3em, 1.3em).at(level - 1),
-  below: (1.4em, 1.2em, 1em, 0.9em, 0.8em, 0.8em).at(level - 1),
-  align(side, text(
-    size: (1.6em, 1.4em, 1.2em, 1.05em, 1em, 1em).at(level - 1),
-    weight: "bold", hyphenate: false,
-    {{ set par(justify: false, first-line-indent: 0em); body }})))
-#let bookmark(level, name, label) = place(hide[#heading(level: level, outlined: false, bookmarked: true, name)#label])
-#let rule = align(center, block(above: 1.4em, below: 1.4em, line(length: 25%, stroke: 0.5pt)))
-#let goto(name, body) = if name in targets {{ link(label(name), body) }} else {{ body }}
-#let picture(name, alt) = if name in broken {{ alt }} else {{ layout(area => {{
-  let natural = measure(image(name))
-  let scale = calc.min(0.75, area.width / natural.width, area.height * 0.92 / natural.height)
-  box(image(name, alt: alt, width: natural.width * scale))
-}}) }}
-#let small-picture(name, alt) = if name in broken {{ alt }} else {{ context {{
-  let natural = measure(image(name))
-  box(image(name, alt: alt, width: calc.min(natural.width * 0.75, 12em.to-absolute())))
-}} }}
-#let grid-table(columns, ..cells) = {{
-  set par(justify: false, first-line-indent: 0em)
-  set text(size: 0.9em)
-  table(columns: columns, stroke: (x: none, y: 0.4pt + gray), inset: (x: 0.5em, y: 0.4em), ..cells)
-}}
-#let contents-line(level, name, target) = pad(left: (level - 1) * 1.2em, link(target)[
-  #name #box(width: 1fr, repeat(gap: 0.3em)[.]) #context counter(page).at(target).first()])
-"""
+    line = SPACING[options.spacing][1]
+    main = writer.book_language
+    languages = f"\\babelprovide[import,main]{{{main or 'english'}}}\n"
+    languages += "".join(f"\\babelprovide[import]{{{name}}}\n" for name in sorted(writer.languages - {main or 'english'}))
+    if not main:
+        languages += "\\AtBeginDocument{\\hyphenpenalty=10000 }\n"  # no patterns for it
+    fonts = fonts_source(options.font, extra_fonts, main)
+    if arabic_font and main not in OTHER_SCRIPTS:
+        # Arabic letters only join up when they are set as Arabic.
+        languages = languages.replace("\\babelprovide[import]{arabic}\n", "")
+        languages += "\\babelprovide[import,onchar=ids fonts]{arabic}\n"
+        fonts += f"\\babelfont[arabic]{{rm}}[Path=./]{{{arabic_font}}}\n"
+    ragged = "\\def\\notealign{}" if options.justify else (
+        "\\AtBeginDocument{\\rightskip=0pt plus 3em \\hyphenpenalty=5000 }\n"
+        "\\def\\notealign{\\rightskip=0pt plus 3em \\hyphenpenalty=5000 }")
+    values = {
+        "basesize": "12pt" if options.size > 11.5 else "11pt" if options.size > 10.5 else "10pt",
+        "width": width, "height": height,
+        "side": f"{edge}\\paperwidth", "top": f"{edge * .8:.4f}\\paperheight",
+        "bottom": f"{edge * .95:.4f}\\paperheight",
+        "languages": languages, "fonts": fonts,
+        "fallback": "".join(f'"file:{name}:mode=node;", ' for name in extra_fonts),
+        "title": escape(book.title), "author": escape(", ".join(book.authors)),
+        "ragged": ragged, "body": body,
+    }
+    for name, scale, spacing in (("size", 1, line), ("smallsize", .92, line), ("notesize", .82, 1.2),
+                                 ("size1", 1.15, 1.2), ("size2", 1.35, 1.2), ("size3", 1.6, 1.2)):
+        values[name] = f"{options.size * scale:.2f}"
+        values[name.replace("size", "leading")] = f"{options.size * scale * min(line, spacing):.2f}"
+    template = (HERE / "template.tex").read_text(encoding="utf-8")
+    return re.sub(r"<<(\w+)>>", lambda m: values[m.group(1)], template)
 
 
 def contents_page(book, writer):
-    lines = [f"#contents-line({min(level, 6)}, {quote(title)}, <toc{number}>)"
+    lines = [f"\\ContentsLine{{{min(level, 6)}}}{{{escape(title)}}}{{toc{number}}}"
              for number, (level, title, _, _) in enumerate(book.toc)
              if number in writer.toc_written]
     if len(lines) < 2:
         return ""
-    return ("#pagebreak(weak: true)\n#title(1, center)[Contents]\n#[\n"
-            "#set par(justify: false, first-line-indent: 0em)\n"
-            + "\n".join(lines) + "\n]\n#pagebreak(weak: true)\n")
+    return "\\clearpage\n\\Heading{1}{center}{\\contentsname}\n" + "\n".join(lines) + "\n\\clearpage\n"
+
+
+def note_numbers(written, numbering, pages):
+    """The number to print for every note."""
+    if numbering == "original":
+        return [note.original for note in written]
+    out, count, previous = [], 0, None
+    for i, note in enumerate(written):
+        group = {"book": 0, "chapter": note.chapter, "page": pages.get(i, 0)}[numbering]
+        count = count + 1 if group == previous else 1
+        previous = group
+        out.append(str(count))
+    return out
+
+
+def read_positions(folder):
+    """The page of every note number, and the page where every note starts."""
+    marks, texts = {}, {}
+    path = folder / "positions.txt"
+    for line in path.read_text().splitlines() if path.exists() else ():
+        kind, number, page = line.split()
+        (marks if kind == "mark" else texts)[int(number)] = int(page)
+    return marks, texts
+
+
+def misplaced_notes(writer, marks, texts):
+    return [i for i in range(len(writer.written)) if i not in marks or texts.get(i) != marks[i]]
+
+
+def run_latex(program, folder, draft):
+    command = [program, "--interaction=nonstopmode", "--halt-on-error", "--no-shell-escape"]
+    if draft:
+        command.append("--draftmode")
+    flags = {"creationflags": 0x08000000} if os.name == "nt" else {}  # no console window
+    done = subprocess.run([*command, "book.tex"], cwd=folder, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **flags)
+    path = folder / "book.log"
+    log = (path.read_bytes() if path.exists() else done.stdout).decode("utf-8", "replace")
+    if done.returncode:
+        problem = re.search(r"^!.*(?:\n.*){0,6}", log, re.M)
+        raise EpubError("LaTeX could not make the PDF.\n"
+                        + (problem.group(0) if problem else log[-600:]))
+    return log
+
+
+def missing_characters(log):
+    return set(re.findall(r"^Missing character: There is no (\S)", log, re.M))
+
+
+def typeset(program, folder, writer, numbering, need_all_characters):
+    """Run LaTeX until page numbers and note numbers stop changing.
+
+    With `need_all_characters`, stop early if the fonts lack some.
+    """
+    def state():
+        return [(folder / name).read_bytes() if (folder / name).exists() else b""
+                for name in ("book.aux", "book.out")]
+
+    marks, breaks = {}, set()
+    for attempt in range(8):
+        numbers = note_numbers(writer.written, numbering, marks)
+        (folder / "numbers.tex").write_text("".join(
+            f"\\expandafter\\def\\csname note@{i}\\endcsname{{{escape(n)}}}\n"
+            for i, n in enumerate(numbers)) + "".join(
+            f"\\expandafter\\def\\csname break@{i}\\endcsname{{}}\n" for i in sorted(breaks)),
+            encoding="utf-8")
+        before = state()
+        log = run_latex(program, folder, draft=attempt == 0)
+        marks, texts = read_positions(folder)
+        if need_all_characters and missing_characters(log):
+            break
+        settled = numbers == note_numbers(writer.written, numbering, marks)
+        if attempt and settled and state() == before:
+            # Very rarely a note doesn't fit under its line at all. Moving the
+            # line to the next page puts them back together. That shifts the
+            # pages after it, so fix only one place in any stretch of 50 pages.
+            wrong = [i for i in misplaced_notes(writer, marks, texts) if i not in breaks and i in marks]
+            if not wrong or attempt >= 6:
+                break
+            last = -50
+            for i in wrong:
+                if marks[i] >= last + 50:
+                    breaks.add(i)
+                    last = marks[i]
+    return log, marks, texts
 
 
 def convert(source, target, options=None):
     """Convert the EPUB at `source` to a PDF at `target`."""
     options = options or Options()
+    program = find_lualatex()
+    if not program:
+        raise EpubError(NO_LATEX)
     sys.setrecursionlimit(max(sys.getrecursionlimit(), 5000))
     book = Book(source)
     warnings = []
     notes, originals, links = extract_notes(book)
     if options.numbering == "original" and originals and symbols_only(originals):
-        options = Options(**{**options.__dict__, "numbering": "page"})
+        options = replace(options, numbering="page")
         warnings.append("The book marks its notes with symbols only, so they are numbered per page.")
     if not notes:
         warnings.append("No linked footnotes or endnotes were found in this book.")
 
-    with tempfile.TemporaryDirectory() as folder:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         folder = Path(folder)
+        for font in (HERE / "fonts").glob("*.otf"):
+            shutil.copy(font, folder)
         images = Images(book, folder)
         writer = Writer(book, notes, originals, links, options, images)
         chapters = writer.book_source()
         if not chapters:
             raise EpubError("This EPUB has no text to convert.")
-        front = ""
         if book.cover and not writer.has_cover_page:
             name = images.add(book.cover)
             if name:
-                front = f'#align(center + horizon, picture({quote(name)}, "Cover"))\n#pagebreak()\n'
+                writer.has_cover_page = True
+                chapters.insert(0, f"{{\\aligncenter \\Picture{{{name}}}\\par}}\n\\clearpage\n")
         if options.contents:
-            # After the cover, or first if there isn't one.
             chapters.insert(1 if writer.has_cover_page else 0, contents_page(book, writer))
-        targets = "#let targets = (" + "".join(f"{n}: 1, " for n in writer.written_labels) + ")\n"
-        if not writer.written_labels:
-            targets = "#let targets = (:)\n"
-        body = front + "\n\n".join(chapters)
-
-        broken = set()
+        body = "\n\n".join(chapters)
+        extra_fonts, arabic_font, can_retry = [], None, True
         while True:
-            main = folder / "book.typ"
-            main.write_text(targets + preamble(book, options, broken) + body, encoding="utf-8")
-            try:
-                pdf = typst.compile(str(main), root=str(folder))
+            (folder / "book.tex").write_text(
+                document(book, options, writer, body, extra_fonts, arabic_font), encoding="utf-8")
+            log, marks, texts = typeset(program, folder, writer, options.numbering, can_retry)
+            missing = missing_characters(log)
+            if not (missing and can_retry):
                 break
-            except typst.TypstError as err:
-                # Leave out an image that can't be read, rather than give up.
-                bad = _broken_image(err, folder, broken)
-                if bad is None:
-                    raise EpubError(f"The PDF could not be laid out: {err}") from err
-                broken.add(bad)
-        if broken:
-            warnings.append(f"{len(broken)} damaged image(s) were left out.")
-        Path(target).write_bytes(pdf)
-    return Result(book.title, writer.note_count, warnings)
-
-
-def _broken_image(err, folder, known):
-    if "image" not in str(err) and "SVG" not in str(err):
-        return None
-    for path in sorted(folder.glob("image*")):
-        if path.name in known:
-            continue
-        try:
-            typst.compile(f'#image("{path.name}")'.encode(), root=str(folder))
-        except typst.TypstError:
-            return path.name
-        except Exception:
-            return None
-    return None
+            can_retry, found = False, fonts_for(missing)
+            arabic = {c for c in missing if "\u0600" <= c <= "\u06ff"}
+            if arabic and found:
+                font = (fonts_for(arabic) or found)[0]
+                arabic_font = f"arabic{Path(font).suffix.lower()}"
+                shutil.copy(font, folder / arabic_font)
+            for number, font in enumerate(found):  # try again with fonts that have them
+                extra_fonts.append(f"extra{number}{Path(font).suffix.lower()}")
+                shutil.copy(font, folder / extra_fonts[-1])
+        misplaced = len(misplaced_notes(writer, marks, texts))
+        if misplaced:
+            warnings.append(f"{misplaced} notes start on a different page from the text that cites them.")
+        if "FONT NOT FOUND" in log:
+            warnings.append(f'The font "{options.font}" is not installed, so {DEFAULT_FONT} was used.')
+        if missing:
+            warnings.append("The font has no " + " ".join(sorted(missing)[:12])
+                            + ", so these characters are missing. Try another font.")
+        if images.failed:
+            warnings.append(f"{images.failed} images could not be read and were left out.")
+        pages = re.search(r"\((\d+)\s*pages?", re.sub(r"\n", "", log[-3000:]))
+        shutil.move(str(folder / "book.pdf"), str(target))
+    return Result(book.title, int(pages.group(1)) if pages else 0,
+                  len(writer.written), misplaced, warnings)

@@ -1,0 +1,108 @@
+% The preamble for every converted book. Words in <<angle brackets>> are filled
+% in by convert.py. Only packages found in small LaTeX installations are used.
+\documentclass[<<basesize>>]{article}
+\usepackage[paperwidth=<<width>>,paperheight=<<height>>,hmargin=<<side>>,top=<<top>>,bottom=<<bottom>>,footskip=22pt]{geometry}
+\usepackage{graphicx,array,longtable,fontspec}
+\usepackage[normalem]{ulem}
+\usepackage[bidi=basic]{babel}
+<<languages>>
+\directlua{luaotfload.add_fallback("bookfallback", {
+  <<fallback>>"file:LibertinusSerif-Regular.otf:mode=node;", "file:LibertinusMono-Regular.otf:mode=node;"})}
+\defaultfontfeatures[\rmfamily,\sffamily]{}
+<<fonts>>
+\IfFileExists{microtype.sty}{\usepackage{microtype}}{}
+\usepackage[unicode,hidelinks,hyperfootnotes=false,bookmarksopen,bookmarksopenlevel=1]{hyperref}
+\hypersetup{pdftitle={<<title>>},pdfauthor={<<author>>}}
+\makeatletter
+
+% Text size, line spacing and paragraphs
+\renewcommand\normalsize{\@setfontsize\normalsize{<<size>>pt}{<<leading>>pt}}
+\renewcommand\small{\@setfontsize\small{<<smallsize>>pt}{<<smallleading>>pt}}
+\renewcommand\footnotesize{\@setfontsize\footnotesize{<<notesize>>pt}{<<noteleading>>pt}}
+\renewcommand\large{\@setfontsize\large{<<size1>>pt}{<<leading1>>pt}}
+\renewcommand\Large{\@setfontsize\Large{<<size2>>pt}{<<leading2>>pt}}
+\renewcommand\LARGE{\@setfontsize\LARGE{<<size3>>pt}{<<leading3>>pt}}
+\normalsize
+\setlength\parindent{1.4em}\setlength\parskip{0pt}
+\tolerance=1500 \emergencystretch=2.5em \hbadness=10000 \vbadness=10000 \hfuzz=2pt
+\widowpenalty=1000 \clubpenalty=1000 \@clubpenalty=1000
+\raggedbottom
+% Fill every page: don't end one early just because a list or heading is near.
+\@beginparpenalty=0 \@endparpenalty=0 \@itempenalty=0
+\pagestyle{plain}
+<<ragged>>
+
+% Footnotes. NoteMark is the number in the text and NoteText the note itself.
+% Both record their page in positions.txt, which convert.py reads to check that
+% they match and to number the notes when numbering restarts on every page.
+\newwrite\positions
+\immediate\openout\positions=positions.txt
+\def\position#1#2{\write\positions{#1 #2 \the\c@page}}
+\setlength\footnotesep{0.8\baselineskip}
+\setlength{\skip\footins}{12pt plus 1fil}   % keeps notes at the foot of short pages
+\setlength{\dimen\footins}{0.85\textheight}
+\interfootnotelinepenalty=50
+\input{numbers.tex}
+\def\number@of#1{\csname note@#1\endcsname}
+\DeclareRobustCommand\NoteMark[1]{\leavevmode
+  \ifhmode\edef\@x@sf{\the\spacefactor}\nobreak\fi
+  \ifcsname break@#1\endcsname\vadjust pre{\penalty-\@M}\fi
+  \hyper@anchor@here{ref#1}\position{mark}{#1}%
+  \hyperlink{note#1}{\textsuperscript{\normalfont\number@of{#1}}}%
+  \ifhmode\spacefactor\@x@sf\fi\relax}
+\long\def\NoteText#1#2{\insert\footins{%
+  \reset@font\footnotesize\normalcolor
+  \interlinepenalty\interfootnotelinepenalty
+  \splittopskip\footnotesep \splitmaxdepth\dp\strutbox \floatingpenalty\@MM
+  \hsize\columnwidth \@parboxrestore \notealign
+  \clubpenalty=0 \widowpenalty=0 \@clubpenalty=0
+  \parindent1em \noindent
+  \rule{\z@}{\footnotesep}\hyper@anchor@here{note#1}\position{text}{#1}%
+  \hyperlink{ref#1}{\textsuperscript{\number@of{#1}}}\,\ignorespaces#2\@finalstrut\strutbox\par}}
+
+% Links, bookmarks and the contents page
+\def\hyper@anchor@here#1{\Hy@raisedlink{\hyper@anchorstart{#1}\hyper@anchorend}}
+\def\target#1{\leavevmode\hyper@anchor@here{#1}}
+\def\goto#1#2{\hyperlink{#1}{#2}}
+\def\nolink#1{#1}
+\def\weblink#1#2{\href{#1}{#2}}
+\def\chaptermark#1#2#3{\leavevmode\pdfbookmark[#1]{#2}{bm#3}\hyper@anchor@here{#3}\label{#3}}
+\def\contentsline@book#1#2#3{{\leftskip=\dimexpr#1em-1em\relax \rightskip=2.5em plus 2em \parfillskip=-2.5em
+  \hangindent=1.4em \parindent\z@ \hyphenpenalty=10000 \leavevmode\hyperlink{#3}{#2}\nobreak\dotfill
+  \nobreak\hbox to 2.5em{\hss\pageref*{#3}}\par}}
+\let\ContentsLine\contentsline@book
+
+% Blocks
+\long\def\Heading#1#2#3{\par\addpenalty\z@
+  \addvspace{\ifcase#1\or 24pt\or 22pt\or 18pt\or 14pt\else 12pt\fi}%
+  {\parindent\z@ \interlinepenalty\@M \csname align#2\endcsname \hyphenpenalty\@M
+   \ifcase#1\or\LARGE\or\Large\or\large\else\normalsize\fi\bfseries #3\par}%
+  \nobreak\vskip\ifnum#1<3 12pt\else 6pt\fi\relax \@afterindentfalse\@afterheading}
+\def\aligncenter{\centering\parindent\z@\let\brfill\relax}
+\def\alignright{\raggedleft\parindent\z@\let\brfill\relax}
+\def\alignleft{\raggedright\parindent\z@}
+\def\cellcenter{\centering\let\brfill\relax}
+\def\cellright{\raggedleft\let\brfill\relax}
+\def\cellleft{\raggedright}
+\let\brfill\hfil
+\def\Br{\ifhmode\unskip\else\leavevmode\fi\nobreak\brfill\break}
+\def\Rule{\par\addvspace{10pt}{\centering\rule{.25\linewidth}{.4pt}\par}\addvspace{10pt}}
+\newenvironment{Preformatted}{\par\addvspace{6pt}\ttfamily\footnotesize\raggedright\parindent\z@}%
+  {\par\addvspace{6pt}}
+\def\block@list#1#2{\list{}{\topsep5pt plus 2pt\partopsep\z@\itemsep\z@\parsep\z@\listparindent\parindent
+  \leftmargin#1\rightmargin#2\labelwidth1.4em\labelsep.5em}}
+\newenvironment{Quoted}{\block@list{1.6em}{1.6em}\item\relax}{\endlist}
+\newenvironment{Indented}{\block@list{1.6em}{0pt}\item\relax}{\endlist}
+\newenvironment{Items}{\block@list{2em}{0pt}}{\endlist}
+\newenvironment{Table}[1]{\par\small\setlength\tabcolsep{.01\linewidth}\longtable{#1}\hline\noalign{\vskip2pt}}%
+  {\noalign{\vskip2pt}\hline\endlongtable}
+\newsavebox\picturebox
+\def\Picture#1{\leavevmode\sbox\picturebox{\includegraphics[scale=.75]{#1}}%
+  \ifdim\wd\picturebox>\linewidth \sbox\picturebox{\resizebox{\linewidth}{!}{\usebox\picturebox}}\fi
+  \ifdim\ht\picturebox>.92\textheight \sbox\picturebox{\resizebox{!}{.92\textheight}{\usebox\picturebox}}\fi
+  \usebox\picturebox}
+\makeatother
+\begin{document}
+\thispagestyle{empty}
+<<body>>
+\end{document}

@@ -7,7 +7,7 @@ name = "epub-footnotes-pdf"
 version = "0.1.0"
 description = "Convert EPUB to PDF, with linked footnotes and endnotes at the bottom of the page that cites them"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 dependencies = ["typst>=0.14", "lxml>=5", "cssselect>=1.2", "tinycss2>=1.2"]
 
 [project.optional-dependencies]
@@ -17,7 +17,8 @@ test = ["pytest", "pymupdf"]
 epub2pdf = "epub_footnotes.cli:main"
 
 [tool.setuptools]
-packages = ["epub_footnotes"]
+packages = ["epub_footnotes", "epub_footnotes.fonts"]
 
 [tool.setuptools.package-data]
-epub_footnotes = ["app.html"]
+epub_footnotes = ["app.html", "template.tex"]
+"epub_footnotes.fonts" = ["*"]

@@ -23,9 +23,10 @@ NOTE_GROUPS = {"footnotes", "endnotes", "rearnotes", "doc-endnotes"}
 REF_TYPES = {"noteref", "doc-noteref"}
 BACK_TYPES = {"backlink", "doc-backlink", "referrer"}
 
+ROMAN = r"(?=[ivxlcdm])m{0,3}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})"
 MARKER = re.compile(
     r"^[\[({]?\s*(?:(?:foot|end)?note|fn|n)?\.?\s*"
-    r"(\d{1,4}[a-z]?|[a-z]|[ivxlcdm]{1,7}|[*†‡§¶‖#⁎∗]{1,6}|[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,4})"
+    r"(\d{1,4}[a-z]?|[a-z]|" + ROMAN + r"|[*†‡§¶‖#⁎∗]{1,6}|[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,4})"
     r"\s*[\])}]?[.:]?$", re.I)
 NOTE_NAME = re.compile(r"(?:^|[\s_-])(?:foot|end|rear)?notes?(?:$|[\s_\d-])|^(?:fn|en|ftn)[\d_-]", re.I)
 NOTES_TITLE = re.compile(r"^(?:(?:foot|end)?notes?(?: to .*| and references)?|references)[.:]?$", re.I)
