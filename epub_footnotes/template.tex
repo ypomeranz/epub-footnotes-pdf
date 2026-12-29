@@ -1,5 +1,13 @@
 % The preamble for every converted book. Words in <<angle brackets>> are filled
 % in by convert.py. Only packages found in small LaTeX installations are used.
+% Some MiKTeX versions leave out a few of LuaTeX's own commands, which babel
+% needs. This adds the missing ones and never changes existing ones.
+\directlua{tex.enableprimitives("", tex.extraprimitives())}
+% If LuaTeX itself is too old for these settings, let babel set a dummy instead.
+\ifdefined\matheqdirmode\else\newcount\matheqdirmode\fi
+\ifdefined\mathemptydisplaymode\else\newcount\mathemptydisplaymode\fi
+\ifdefined\breakafterdirmode\else\newcount\breakafterdirmode\fi
+\ifdefined\fixupboxesmode\else\newcount\fixupboxesmode\fi
 \documentclass[<<basesize>>]{article}
 \usepackage[paperwidth=<<width>>,paperheight=<<height>>,hmargin=<<side>>,top=<<top>>,bottom=<<bottom>>,footskip=22pt]{geometry}
 \usepackage{graphicx,array,longtable,fontspec}

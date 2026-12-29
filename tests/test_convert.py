@@ -283,3 +283,15 @@ exec "{real}" "$@"
     result = convert(make_epub(tmp_path / "a.epub", STYLES["calibre"]), tmp_path / "a.pdf")
     assert result.notes == 2
     assert "--enable-installer" in (tmp_path / "calls").read_text()
+
+
+@needs_latex
+def test_latex_setup_without_luatex_commands(pdf, monkeypatch):
+    """Some MiKTeX setups don't define the LuaTeX commands that babel uses."""
+    from epub_footnotes import convert as module
+    real = module.document
+    names = ("matheqdirmode", "breakafterdirmode", "prehyphenchar", "textdirection", "bodydirection")
+    monkeypatch.setattr(module, "document", lambda *args: "".join(
+        f"\\let\\{name}\\undefined\n" for name in names) + real(*args))
+    result, _ = pdf(STYLES["calibre"])
+    assert (result.notes, result.misplaced) == (2, 0)
