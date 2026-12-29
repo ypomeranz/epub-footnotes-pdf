@@ -255,6 +255,16 @@ def is_miktex(program):
     return b"miktex" in done.stdout.lower()
 
 
+def crashed_after_finishing(done, log):
+    """Was LaTeX killed only while it was quitting, with all its files written?
+
+    MiKTeX's Intel version does this on Macs with Apple chips: macOS stops it
+    when it frees its memory. "Transcript written" is the last thing it prints.
+    """
+    return (done.returncode < 0 and b"Transcript written on" in done.stdout
+            and "Fatal error occurred" not in log)
+
+
 def run_latex(program, folder, draft):
     command = [program, "--interaction=nonstopmode", "--halt-on-error", "--no-shell-escape"]
     if is_miktex(program):
@@ -266,7 +276,7 @@ def run_latex(program, folder, draft):
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **flags)
     path = folder / "book.log"
     log = (path.read_bytes() if path.exists() else done.stdout).decode("utf-8", "replace")
-    if done.returncode:
+    if done.returncode and not crashed_after_finishing(done, log):
         problem = re.search(r"^!.*(?:\n.*){0,6}", log, re.M)
         raise EpubError("LaTeX could not make the PDF.\n"
                         + (problem.group(0) if problem else log[-600:]))

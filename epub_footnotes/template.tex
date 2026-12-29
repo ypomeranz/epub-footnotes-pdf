@@ -8,6 +8,8 @@
 \ifdefined\mathemptydisplaymode\else\newcount\mathemptydisplaymode\fi
 \ifdefined\breakafterdirmode\else\newcount\breakafterdirmode\fi
 \ifdefined\fixupboxesmode\else\newcount\fixupboxesmode\fi
+% The same for microtype, which needs LuaTeX 1.15 for this one.
+\ifdefined\partokencontext\else\newcount\partokencontext\fi
 \documentclass[<<basesize>>]{article}
 \usepackage[paperwidth=<<width>>,paperheight=<<height>>,hmargin=<<side>>,top=<<top>>,bottom=<<bottom>>,footskip=22pt]{geometry}
 \usepackage{graphicx,array,longtable,fontspec}

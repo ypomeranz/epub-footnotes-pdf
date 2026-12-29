@@ -12,7 +12,7 @@ import pytest
 
 from epub_footnotes.app import make_server
 from epub_footnotes.book import EpubError
-from epub_footnotes.convert import Options, convert, find_lualatex
+from epub_footnotes.convert import Options, convert, find_lualatex, run_latex
 
 needs_latex = pytest.mark.skipif(not shutil.which("lualatex"), reason="LaTeX is not installed")
 FILLER = "<p>" + "Plain words fill the page so that it runs on. " * 60 + "</p>"
@@ -290,8 +290,35 @@ def test_latex_setup_without_luatex_commands(pdf, monkeypatch):
     """Some MiKTeX setups don't define the LuaTeX commands that babel uses."""
     from epub_footnotes import convert as module
     real = module.document
-    names = ("matheqdirmode", "breakafterdirmode", "prehyphenchar", "textdirection", "bodydirection")
+    names = ("matheqdirmode", "breakafterdirmode", "prehyphenchar", "textdirection", "bodydirection",
+             "partokencontext")
     monkeypatch.setattr(module, "document", lambda *args: "".join(
         f"\\let\\{name}\\undefined\n" for name in names) + real(*args))
     result, _ = pdf(STYLES["calibre"])
     assert (result.notes, result.misplaced) == (2, 0)
+
+
+def fake_latex(tmp_path, script):
+    program = tmp_path / "lualatex"
+    program.write_text(f"#!/bin/sh\n[ \"$1\" = --version ] && exit\n{script}\n")
+    program.chmod(0o755)
+    return str(program)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs a Unix shell")
+def test_latex_killed_while_quitting(tmp_path):
+    """MiKTeX on Apple chips is killed after it has written everything."""
+    program = fake_latex(tmp_path,
+                         "echo finished > book.log; echo 'Transcript written on book.log.'; kill -9 $$")
+    assert "finished" in run_latex(program, tmp_path, draft=True)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs a Unix shell")
+@pytest.mark.parametrize("script", [
+    "echo halfway > book.log; kill -9 $$",
+    "echo '! Oops.' > book.log; echo ' ==> Fatal error occurred, no output PDF file produced!' >> book.log; "
+    "echo 'Transcript written on book.log.'; kill -9 $$",
+    "echo '! Oops.' > book.log; echo 'Transcript written on book.log.'; exit 1"])
+def test_real_latex_failures_are_reported(tmp_path, script):
+    with pytest.raises(EpubError, match="could not make the PDF"):
+        run_latex(fake_latex(tmp_path, script), tmp_path, draft=True)
