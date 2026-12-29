@@ -10,7 +10,7 @@ You need two things:
 2. **LaTeX**, which lays out the pages:
    - Windows: [MiKTeX](https://miktex.org/download)
    - Mac: [MacTeX](https://tug.org/mactex/)
-   - Linux (Debian or Ubuntu): `sudo apt install texlive-luatex texlive-latex-recommended texlive-lang-european`
+   - Linux (Debian or Ubuntu): `sudo apt install texlive-luatex texlive-latex-recommended texlive-plain-generic texlive-lang-european`
 
 Then install the app:
 

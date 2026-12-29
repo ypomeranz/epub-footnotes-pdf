@@ -34,7 +34,7 @@ NO_LATEX = (
     "LaTeX was not found on this computer. Install it once, then try again:\n"
     "  Windows: MiKTeX, from https://miktex.org/download\n"
     "  Mac: MacTeX, from https://tug.org/mactex/\n"
-    "  Linux: the packages texlive-luatex and texlive-latex-recommended")
+    "  Linux: the packages texlive-luatex, texlive-latex-recommended and texlive-plain-generic")
 
 
 @dataclass
