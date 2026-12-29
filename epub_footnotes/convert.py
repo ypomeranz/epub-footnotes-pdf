@@ -175,6 +175,11 @@ def fonts_source(font, extra, language):
             f"{{{name}}}}}{{\\typeout{{FONT NOT FOUND}}{default}}}\n{mono}")
 
 
+def part_of(length, share):
+    """A share of a length such as "6in", in the same unit."""
+    return f"{float(length[:-2]) * share:.4f}{length[-2:]}"
+
+
 def document(book, options, writer, body, extra_fonts=(), arabic_font=None):
     """Fill in template.tex."""
     _, width, height = PAGE_SIZES[options.page]
@@ -197,8 +202,9 @@ def document(book, options, writer, body, extra_fonts=(), arabic_font=None):
     values = {
         "basesize": "12pt" if options.size > 11.5 else "11pt" if options.size > 10.5 else "10pt",
         "width": width, "height": height,
-        "side": f"{edge}\\paperwidth", "top": f"{edge * .8:.4f}\\paperheight",
-        "bottom": f"{edge * .95:.4f}\\paperheight",
+        # Not in terms of \paperwidth, which is still US Letter's when these are read.
+        "side": part_of(width, edge), "top": part_of(height, edge * .8),
+        "bottom": part_of(height, edge * .95),
         "languages": languages, "fonts": fonts,
         "fallback": "".join(f'"file:{name}:mode=node;", ' for name in extra_fonts),
         "title": escape(book.title), "author": escape(", ".join(book.authors)),

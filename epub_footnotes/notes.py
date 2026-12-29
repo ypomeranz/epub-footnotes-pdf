@@ -28,6 +28,8 @@ MARKER = re.compile(
     r"^[\[({]?\s*(?:(?:foot|end)?note|fn|n)?\.?\s*"
     r"(\d{1,4}[a-z]?|[a-z]|" + ROMAN + r"|[*†‡§¶‖#⁎∗]{1,6}|[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,4})"
     r"\s*[\])}]?[.:]?$", re.I)
+WORDED = re.compile(r"^\W*(?:(?:foot|end)?note|fn|n)\W*\d", re.I)  # "note 7", "n. 7"
+SPLIT_NAME = re.compile(r"split_?\d+(?=\.\w+$)")  # a file that was split for size
 NOTE_NAME = re.compile(r"(?:^|[\s_-])(?:foot|end|rear)?notes?(?:$|[\s_\d-])|^(?:fn|en|ftn)[\d_-]", re.I)
 NOTES_TITLE = re.compile(r"^(?:(?:foot|end)?notes?(?: to .*| and references)?|references)[.:]?$", re.I)
 BACK_TEXT = re.compile(r"^(?:\W*|\W*(?:go |jump )?(?:back|return)\b.*)$", re.I | re.S)
@@ -167,6 +169,10 @@ class Finder:
             for value in (e.get("id") or "", e.get("class") or ""))
         return styled and (starts or named)
 
+    def cross_reference(self, a):
+        """Could this be a mention, as in "see note 7", and not a citation?"""
+        return bool(WORDED.match(text_of(a))) and not (types(a) & REF_TYPES or self.superscript(a))
+
     @staticmethod
     def starts_with(el, marker):
         return re.match(r"[\[({]?\s*(?:(?:foot|end)?note|fn)?\s*" + re.escape(marker)
@@ -177,8 +183,13 @@ class Finder:
     def find(self):
         notes = {}
         skip = self.book.toc_pages
-        for a, target in self.links.items():
-            if self.book.doc_of[a].path not in skip and self.is_reference(a, target):
+        refs = [(a, target) for a, target in self.links.items()
+                if self.book.doc_of[a].path not in skip and self.is_reference(a, target)]
+        # Some books cite notes as "(note 7)". In a book where a plain number
+        # cites that note, the same words only mention it.
+        cited = {self.start_block(target) for a, target in refs if not self.cross_reference(a)}
+        for a, target in refs:
+            if not self.cross_reference(a) or self.start_block(target) not in cited:
                 notes.setdefault(target, Note(target)).refs.append(a)
         self.targets = set(notes)
         self.ref_links = {a for n in notes.values() for a in n.refs}
@@ -281,6 +292,9 @@ class Finder:
                 parts = [root]  # this is the main text carrying on
                 break
             parts.append(sibling)
+        else:
+            more = self.in_next_file(root)
+            parts, closed = parts + more, bool(more)
         marker_only = MARKER.match(text_of(root)) and len(parts) > 1
         if closed:
             self.continuations.update((p.tag, p.get("class")) for p in parts[1:])
@@ -291,6 +305,25 @@ class Finder:
                 parts[keep].get("class")):
             keep += 1
         return parts[:keep]
+
+    def in_next_file(self, root):
+        """The rest of a note that was cut in two when its file was split for size."""
+        spine, path = self.book.spine, self.book.doc_of[root].path
+        following = spine[spine.index(path) + 1:][:1] if path in spine else []
+        if not following or next_block(root.getparent()) is not None or not SPLIT_NAME.search(path) or (
+                SPLIT_NAME.sub("", path) != SPLIT_NAME.sub("", following[0])):
+            return []
+        top = self.book.docs[following[0]].body
+        while len(top) == 1 and top[0].tag in ("div", "section"):
+            top = top[0]
+        parts = []
+        for el in top:
+            if self.targets_in(el):
+                return parts  # they lie between two notes, so they belong to the first
+            if el.tag in HEADINGS or el.tag == "hr" or any(a in self.ref_links for a in el.iter("a")):
+                break
+            parts.append(el)
+        return []
 
     def reachable(self, notes):
         """Drop notes that only other dropped notes cite: they'd vanish."""

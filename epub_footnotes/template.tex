@@ -35,7 +35,7 @@
 \normalsize
 \setlength\parindent{1.4em}\setlength\parskip{0pt}
 \tolerance=1500 \emergencystretch=2.5em \hbadness=10000 \vbadness=10000 \hfuzz=2pt
-\widowpenalty=1000 \clubpenalty=1000 \@clubpenalty=1000
+\widowpenalty=300 \clubpenalty=300 \@clubpenalty=300
 \raggedbottom
 % Fill every page: don't end one early just because a list or heading is near.
 \@beginparpenalty=0 \@endparpenalty=0 \@itempenalty=0
@@ -49,7 +49,12 @@
 \immediate\openout\positions=positions.txt
 \def\position#1#2{\write\positions{#1 #2 \the\c@page}}
 \setlength\footnotesep{0.8\baselineskip}
-\setlength{\skip\footins}{12pt plus 1fil}   % keeps notes at the foot of short pages
+% Fill pages with text: a gap of more than about a line above the notes counts
+% as bad, so LaTeX continues a note on the next page rather than leave one.
+\setlength{\skip\footins}{12pt plus \baselineskip}
+% Once the page is chosen, any gap goes above the notes, to keep them at its foot.
+\let\book@makecol\@makecol
+\def\@makecol{\skip\footins=12pt plus 1fil\relax\book@makecol}
 \setlength{\dimen\footins}{0.85\textheight}
 \interfootnotelinepenalty=50
 \input{numbers.tex}
@@ -60,10 +65,13 @@
   \hyper@anchor@here{ref#1}\position{mark}{#1}%
   \hyperlink{note#1}{\textsuperscript{\normalfont\number@of{#1}}}%
   \ifhmode\spacefactor\@x@sf\fi\relax}
+% \splitmaxdepth is zero so that the part of a note that stays on the page is
+% measured with its descenders. Otherwise it can be a hair too tall for the
+% space, and LaTeX moves the citing line to the next page and leaves a gap.
 \long\def\NoteText#1#2{\insert\footins{%
   \reset@font\footnotesize\normalcolor
   \interlinepenalty\interfootnotelinepenalty
-  \splittopskip\footnotesep \splitmaxdepth\dp\strutbox \floatingpenalty\@MM
+  \splittopskip\footnotesep \splitmaxdepth\z@ \floatingpenalty\@MM
   \hsize\columnwidth \@parboxrestore \notealign
   \clubpenalty=0 \widowpenalty=0 \@clubpenalty=0
   \parindent1em \noindent

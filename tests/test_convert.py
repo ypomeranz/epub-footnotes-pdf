@@ -12,7 +12,7 @@ import pytest
 
 from epub_footnotes.app import make_server
 from epub_footnotes.book import EpubError
-from epub_footnotes.convert import Options, convert, find_lualatex, run_latex
+from epub_footnotes.convert import MARGINS, PAGE_SIZES, Options, convert, find_lualatex, run_latex
 
 needs_latex = pytest.mark.skipif(not shutil.which("lualatex"), reason="LaTeX is not installed")
 FILLER = "<p>" + "Plain words fill the page so that it runs on. " * 60 + "</p>"
@@ -161,6 +161,24 @@ def test_long_dense_and_nested_notes(pdf):
 
 
 @needs_latex
+def test_text_fills_pages_above_long_notes(pdf, tmp_path):
+    """A note continues on the next page rather than leave a gap above the notes."""
+    body = "".join(f'<p>{"Some of the main text. " * (n % 5 * 9 + 8)}<a epub:type="noteref" href="#n{n}">{n}</a></p>'
+                   for n in range(1, 61))
+    notes = "".join(f'<div epub:type="footnote" id="n{n}">{"Words of a long note. " * (n * 7 % 11 * 10 + 5)}</div>'
+                    for n in range(1, 61))
+    result, _ = pdf({"a": body + notes})
+    assert (result.notes, result.misplaced) == (60, 0)
+    gaps = []
+    for page in list(pymupdf.open(tmp_path / "book.pdf"))[:-2]:
+        rules = [d["rect"].y0 for d in page.get_drawings() if d["rect"].height < 1 and d["rect"].width > 50]
+        text = [line["bbox"][3] for block in page.get_text("dict")["blocks"] for line in block["lines"]]
+        if rules:
+            gaps.append(rules[0] - max(y for y in text if y < rules[0]))
+    assert len(gaps) > 10 and max(gaps) < 60  # points; a line of text is 14
+
+
+@needs_latex
 def test_several_paragraphs_in_a_note(pdf):
     result, pages = pdf({
         "a": '<p>Cited<sup><a id="r1" href="#n1">1</a></sup> and<sup><a id="r2" href="#n2">2</a></sup></p>' + FILLER * 3
@@ -168,6 +186,42 @@ def test_several_paragraphs_in_a_note(pdf):
              '<p class="fn"><a id="n2" href="#r2">2</a> Start two.</p><p class="more">Rest of two.</p><p>The end.</p>'})
     assert "Start one. Rest of one. 2 Start two. Rest of two." in pages[0]
     assert "The end." in pages[-1]
+
+
+@needs_latex
+def test_notes_that_mention_other_notes(pdf):
+    """"See note 1" inside a note is not a citation, and must not cut the note short."""
+    def note(n, text):
+        return f'<p class="n" id="e{n}"><a id="note{n}"></a><a href="a.xhtml#r{n}">{n}.</a> {text}</p>'
+    result, pages = pdf({
+        "a": "".join(f'<p>Cited{n}<sup><a id="r{n}" href="z.xhtml#e{n}">{n}</a></sup></p>{FILLER * 2}' for n in (1, 2, 3)),
+        "z": note(1, "Start one.") + note(2, "Start two.")
+             + '<p class="n">As mentioned above (<a href="z.xhtml#note1">note 1</a>), middle two.</p><p class="n">End two.</p>'
+             + note(3, 'Start three, see <a href="z.xhtml#note2">n. 2</a>.')})
+    assert (result.notes, result.misplaced) == (3, 0)
+    assert_together(pages, ("Cited1", "Start one."), ("Cited2", "Start two."), ("Cited3", "Start three, see n. 2."))
+    assert "2 Start two. As mentioned above (note 1), middle two. End two." in " ".join(pages)
+    assert "Cited3" in pages[-2] or "Cited3" in pages[-3]  # nothing left over after the text
+
+
+@needs_latex
+def test_books_that_cite_with_words(pdf):
+    result, pages = pdf({"a": '<p>Cited (<a href="#e1">note 1</a>).</p><p id="e1">Note 1. The text.</p>'})
+    assert result.notes == 1 and "The text." in pages[0]
+
+
+@needs_latex
+def test_note_continues_in_the_next_file(pdf):
+    """Converters split big files anywhere, even in the middle of a note."""
+    def note(n, text):
+        return f'<p class="n" id="e{n}"><a href="a.xhtml#r{n}">{n}.</a> {text}</p>'
+    result, pages = pdf({
+        "a": "".join(f'<p>Cited{n}<sup><a id="r{n}" href="z_split_00{n // 3}.xhtml#e{n}">{n}</a></sup></p>'
+                     for n in (1, 2, 3, 4)) + FILLER,
+        "z_split_000": f'<div>{note(1, "Start one.")}{note(2, "Start two.")}</div>',
+        "z_split_001": f'<div><p class="n">Rest of two.</p>{note(3, "Start three.")}{note(4, "Start four.")}</div>'})
+    assert result.notes == 4
+    assert "1 Start one. 2 Start two. Rest of two. 3 Start three. 4 Start four." in pages[0]
 
 
 @needs_latex
@@ -192,6 +246,21 @@ def test_numbering(pdf, numbering, expected):
     text = " ".join(pages)
     for number, note in zip(expected, ("Seven", "Eight", "Nine")):
         assert f"{number} {note}" in text
+
+
+@needs_latex
+@pytest.mark.parametrize("page, margins", [("book", "normal"), ("a5", "narrow"), ("a4", "wide"), ("letter", "normal")])
+def test_margins_follow_the_page_size(pdf, tmp_path, page, margins):
+    pdf({"a": FILLER * 6}, Options(page=page, margins=margins))
+    first = pymupdf.open(tmp_path / "book.pdf")[0]
+    points = [float(size[:-2]) * {"in": 72, "mm": 72 / 25.4}[size[-2:]] for size in PAGE_SIZES[page][1:]]
+    assert (first.rect.width, first.rect.height) == pytest.approx(points, abs=1)
+    lines = [line["bbox"] for block in first.get_text("dict")["blocks"] for line in block["lines"]]
+    lines = [box for box in lines if box[2] - box[0] > 100]  # not the page number
+    share = MARGINS[margins][1]
+    assert min(box[0] for box in lines[1:]) == pytest.approx(share * points[0], abs=2)
+    assert points[0] - max(box[2] for box in lines) == pytest.approx(share * points[0], abs=3)
+    assert min(box[1] for box in lines) == pytest.approx(share * .8 * points[1], abs=8)
 
 
 @needs_latex

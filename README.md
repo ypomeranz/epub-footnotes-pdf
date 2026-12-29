@@ -53,7 +53,7 @@ epub2pdf book.epub -o out.pdf --page a5 --size 12 --margins wide --font "Georgia
 ## What to expect
 
 - **Finding notes.** Notes that the EPUB labels as notes are always found. Many EPUBs don't label them, so the app also recognizes a superscript, bracketed or linked-back number that leads to something that looks like a note. If it misses a note, the link stays in the text and the note stays where it was.
-- **Long notes** start on the page that cites them and continue at the bottom of the next one. If a note runs over several pages, another note cited beside it can only start once the long one ends.
+- **Long notes** start on the page that cites them and continue at the bottom of the next one, so that the text above them can fill the page. If a note runs over several pages, another note cited beside it can only start once the long one ends.
 - **Placement is checked.** After every conversion the app compares the page of each note with the page of its number, and tells you if any don't match.
 - **A note cited twice** is printed on both pages.
 - **Layout.** The PDF is typeset afresh. It keeps headings, italics, lists, tables, images and links, but not the book's own fonts, colors or exact spacing. MathML formulas appear as plain text.
